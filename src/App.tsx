@@ -38,7 +38,7 @@ const DEFAULT_PREFS: Preferences = {
   supermarket: 'tesco',
   supermarkets: ['tesco'],
   ghanaShare: 0.5,
-  budget: 60,
+  budget: 80,
   meals: { breakfast: true, lunch: true, dinner: true },
   maxMinutes: 90,
   goal: 'balanced',
