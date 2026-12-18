@@ -77,6 +77,15 @@ describe('generatePlan', () => {
     expect(tight).toBeLessThan(rich)
   })
 
+  it("stays within a budget that can be met, instead of creeping a pound or so over", () => {
+    // New users' settings. These seeds used to land just over £80 and £90.
+    const family = { ...base, ghanaShare: 0.5, maxMinutes: 90 }
+    for (const [budget, seed] of [[80, 1], [80, 2], [90, 3]]) {
+      const total = shoppingList(generatePlan({ ...family, budget }, {}, { seed }), 2, {}, 'tesco', 2000).total
+      expect(total, `£${budget} seed ${seed}`).toBeLessThanOrEqual(budget)
+    }
+  }, 20000)
+
   it('uses pantry stock when it has it', () => {
     const pantry = { yam: 3000, gardenegg: 600, blackeyed: 1600 }
     // Summed over a few seeds so one lucky draw can't decide it.
@@ -171,7 +180,7 @@ describe('Ghanaian / continental mix', () => {
       const avg = [1, 2, 3, 4].reduce((s, seed) => s + share(generatePlan({ ...base, ghanaShare: target }, {}, { seed })), 0) / 4
       expect(Math.abs(avg - target)).toBeLessThan(0.15)
     }
-  })
+  }, 30000)
 })
 
 describe('only-continental and locked meals', () => {

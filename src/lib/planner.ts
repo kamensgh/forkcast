@@ -43,6 +43,9 @@ export function dayTarget(prefs: Preferences): number {
   return prefs.calories * share
 }
 
+/** Score added the moment a plan costs more than its budget. */
+const OVER_BUDGET_STEP = 4
+
 /** Lower is better. Balances calorie fit, cost against budget, food waste, variety and the user's goal. */
 export function scorePlan(
   assign: (Recipe | undefined)[][],
@@ -66,7 +69,9 @@ export function scorePlan(
   // Cost: always prefer cheaper, punish going over budget hard.
   const costWeight = prefs.goal === 'budget' ? 4 : 1.5
   score += (summary.total / budget) * costWeight
-  if (summary.total > budget) score += ((summary.total - budget) / budget) * 25
+  // Going over at all costs a fixed step, so the plan won't trade a pound of overspend for a slightly
+  // better calorie fit; past that, every extra pound costs more (when nothing fits, the cheapest wins).
+  if (summary.total > budget + 0.005) score += OVER_BUDGET_STEP + ((summary.total - budget) / budget) * 25
 
   // Waste: perishables bought but not used.
   const wasteWeight = prefs.goal === 'low-waste' ? 12 : 4
@@ -175,37 +180,57 @@ export function generatePlan(weekPrefs: Preferences, pantry: Pantry, opts: Gener
         assign[d][mi] = prevRecipe
         locked[d][mi] = true
       } else {
-        const pool = cands[meal]
-        assign[d][mi] = pool.length ? pool[Math.floor(rand() * pool.length)] : undefined
         locked[d][mi] = false
         slots.push({ day: d, meal })
       }
     })
   }
 
-  // Coordinate descent: revisit each free slot and keep whichever recipe lowers the whole-week score.
-  let best = scorePlan(assign, prefs, pantry, jitter).score
-  for (let sweep = 0; sweep < 6; sweep++) {
-    let improved = false
-    const order = [...slots].sort(() => rand() - 0.5)
-    for (const { day, meal } of order) {
-      const mi = mealsOn.indexOf(meal)
-      const current = assign[day][mi]
-      let bestRecipe = current
-      for (const candidate of cands[meal]) {
-        if (candidate === current) continue
-        assign[day][mi] = candidate
-        const s = scorePlan(assign, prefs, pantry, jitter).score
-        if (s < best - 1e-9) {
-          best = s
-          bestRecipe = candidate
-          improved = true
-        }
-      }
-      assign[day][mi] = bestRecipe
+  // Coordinate descent from a random start: revisit each free slot and keep whichever recipe lowers the whole-week score.
+  const descend = () => {
+    for (const { day, meal } of slots) {
+      const pool = cands[meal]
+      assign[day][mealsOn.indexOf(meal)] = pool.length ? pool[Math.floor(rand() * pool.length)] : undefined
     }
-    if (!improved) break
+    let best = scorePlan(assign, prefs, pantry, jitter)
+    for (let sweep = 0; sweep < 6; sweep++) {
+      let improved = false
+      const order = [...slots].sort(() => rand() - 0.5)
+      for (const { day, meal } of order) {
+        const mi = mealsOn.indexOf(meal)
+        const current = assign[day][mi]
+        let bestRecipe = current
+        for (const candidate of cands[meal]) {
+          if (candidate === current) continue
+          assign[day][mi] = candidate
+          const s = scorePlan(assign, prefs, pantry, jitter)
+          if (s.score < best.score - 1e-9) {
+            best = s
+            bestRecipe = candidate
+            improved = true
+          }
+        }
+        assign[day][mi] = bestRecipe
+      }
+      if (!improved) break
+    }
+    return best
   }
+
+  // One meal at a time can get stuck over budget when a cheaper week needs several changes at once,
+  // so a week that's a little over budget gets a couple of fresh starts and the best-scoring one is kept.
+  // Far over (more than a fifth) means the budget can't be met with these settings, and retrying doesn't help.
+  let result = descend()
+  let kept = assign.map((d) => [...d])
+  const retryWorthIt = () => result.cost > prefs.budget + 0.005 && result.cost <= prefs.budget * 1.2
+  for (let retry = 0; retry < 2 && retryWorthIt(); retry++) {
+    const next = descend()
+    if (next.score < result.score) {
+      result = next
+      kept = assign.map((d) => [...d])
+    }
+  }
+  kept.forEach((d, i) => (assign[i] = d))
 
   const planDays: PlanDay[] = []
   for (let d = 0; d < days; d++) {
